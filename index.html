@@ -1,0 +1,1095 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>비행의 원리 - 추력과 양력</title>
+<style>
+  /* ─────────────────────────────────────────
+     전체 레이아웃 & 색상 시스템
+     하늘 = 짙은 남색 → 하늘색 그라데이션
+     계기판 = 반투명 유리(글래스모피즘)
+  ───────────────────────────────────────── */
+  @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Noto+Sans+KR:wght@400;700&display=swap');
+
+  :root {
+    --sky-top: #0a0e27;
+    --sky-mid: #0e3460;
+    --sky-bot: #1a6fa8;
+    --horizon: #87ceeb;
+    --ground: #2d5a1b;
+    --ground-dark: #1a3a10;
+    --accent-thrust: #ff6b35;
+    --accent-lift:   #00d4aa;
+    --accent-warn:   #ffcc00;
+    --accent-danger: #ff3333;
+    --hud-bg: rgba(10, 20, 50, 0.75);
+    --hud-border: rgba(100, 200, 255, 0.3);
+    --text-main: #e0f4ff;
+    --text-dim:  #7ab8d8;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'Noto Sans KR', sans-serif;
+    background: var(--sky-top);
+    color: var(--text-main);
+    height: 100vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+  }
+
+  /* ── HUD: 상단 계기판 ── */
+  #hud {
+    display: flex;
+    justify-content: space-around;
+    align-items: center;
+    padding: 10px 16px;
+    background: var(--hud-bg);
+    border-bottom: 1px solid var(--hud-border);
+    backdrop-filter: blur(8px);
+    z-index: 10;
+    flex-shrink: 0;
+  }
+
+  .gauge {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 90px;
+  }
+
+  .gauge-label {
+    font-family: 'Orbitron', monospace;
+    font-size: 10px;
+    color: var(--text-dim);
+    letter-spacing: 2px;
+    margin-bottom: 4px;
+  }
+
+  .gauge-value {
+    font-family: 'Orbitron', monospace;
+    font-size: 22px;
+    font-weight: 900;
+    color: var(--text-main);
+    text-shadow: 0 0 12px rgba(0,212,255,0.6);
+  }
+
+  .gauge-unit {
+    font-size: 10px;
+    color: var(--text-dim);
+    margin-top: 2px;
+  }
+
+  /* 연료 바 */
+  #fuel-bar-wrap {
+    width: 120px;
+    height: 10px;
+    background: rgba(255,255,255,0.1);
+    border-radius: 5px;
+    overflow: hidden;
+    margin-top: 4px;
+    border: 1px solid var(--hud-border);
+  }
+
+  #fuel-bar {
+    height: 100%;
+    width: 100%;
+    background: linear-gradient(90deg, #00d4aa, #00ff99);
+    border-radius: 5px;
+    transition: width 0.3s, background 0.3s;
+  }
+
+  /* 타이머 */
+  #timer-display {
+    font-family: 'Orbitron', monospace;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--accent-warn);
+    text-shadow: 0 0 8px rgba(255,200,0,0.5);
+  }
+
+  /* ── 비행 씬 (메인 뷰) ── */
+  #scene {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+  }
+
+  /* 하늘 → 지평선 → 땅 배경 */
+  #sky-bg {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      to bottom,
+      var(--sky-top) 0%,
+      var(--sky-mid) 45%,
+      var(--sky-bot) 70%,
+      var(--horizon) 80%,
+      var(--ground) 85%,
+      var(--ground-dark) 100%
+    );
+    transition: filter 0.5s;
+  }
+
+  /* 구름 */
+  .cloud {
+    position: absolute;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.15);
+    filter: blur(12px);
+    pointer-events: none;
+  }
+
+  /* 별 (높은 고도에서만 보임) */
+  .star {
+    position: absolute;
+    width: 2px;
+    height: 2px;
+    background: white;
+    border-radius: 50%;
+    opacity: 0;
+    transition: opacity 1s;
+  }
+
+  /* 목표 고도 라인 */
+  #target-line {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: repeating-linear-gradient(
+      90deg,
+      var(--accent-lift) 0px,
+      var(--accent-lift) 10px,
+      transparent 10px,
+      transparent 20px
+    );
+    opacity: 0.7;
+  }
+
+  #target-label {
+    position: absolute;
+    right: 12px;
+    font-family: 'Orbitron', monospace;
+    font-size: 11px;
+    color: var(--accent-lift);
+    background: rgba(0,0,0,0.5);
+    padding: 2px 6px;
+    border-radius: 4px;
+    transform: translateY(-50%);
+  }
+
+  /* 비행기 */
+  #airplane {
+    position: absolute;
+    left: 18%;
+    font-size: 52px;
+    transition: transform 0.3s;
+    filter: drop-shadow(0 0 12px rgba(0, 200, 255, 0.5));
+    z-index: 5;
+  }
+
+  /* 엔진 화염 파티클 */
+  #thrust-flame {
+    position: absolute;
+    font-size: 32px;
+    left: 18%;
+    opacity: 0;
+    transition: opacity 0.15s;
+    z-index: 4;
+    pointer-events: none;
+  }
+
+  /* 고도 스크롤 바 (우측) */
+  #alt-scroll {
+    position: absolute;
+    right: 12px;
+    top: 10%;
+    bottom: 10%;
+    width: 18px;
+    background: rgba(255,255,255,0.07);
+    border: 1px solid var(--hud-border);
+    border-radius: 9px;
+    z-index: 6;
+  }
+
+  #alt-thumb {
+    position: absolute;
+    left: 2px;
+    right: 2px;
+    height: 18px;
+    background: var(--accent-lift);
+    border-radius: 7px;
+    bottom: 0;
+    transition: bottom 0.3s;
+    box-shadow: 0 0 6px var(--accent-lift);
+  }
+
+  /* 속도 + 양력 상태 표시 배지 */
+  #status-badge {
+    position: absolute;
+    left: 50%;
+    top: 16px;
+    transform: translateX(-50%);
+    padding: 6px 18px;
+    border-radius: 20px;
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 1px;
+    background: rgba(0,0,0,0.5);
+    border: 1px solid transparent;
+    transition: all 0.3s;
+    z-index: 7;
+    pointer-events: none;
+    opacity: 0;
+  }
+
+  /* ── 메시지 오버레이 (실속 경고, 연료 부족 등) ── */
+  #warning-overlay {
+    position: absolute;
+    left: 50%;
+    bottom: 30%;
+    transform: translateX(-50%);
+    font-family: 'Orbitron', monospace;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--accent-danger);
+    text-shadow: 0 0 12px red;
+    background: rgba(0,0,0,0.6);
+    border: 1px solid var(--accent-danger);
+    padding: 8px 22px;
+    border-radius: 8px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.3s;
+    z-index: 8;
+    text-align: center;
+  }
+
+  /* ── 하단 조작 버튼 ── */
+  #controls {
+    display: flex;
+    gap: 12px;
+    padding: 14px 18px;
+    background: var(--hud-bg);
+    border-top: 1px solid var(--hud-border);
+    backdrop-filter: blur(8px);
+    z-index: 10;
+    flex-shrink: 0;
+  }
+
+  .btn {
+    flex: 1;
+    padding: 18px 10px;
+    border: none;
+    border-radius: 14px;
+    font-size: 16px;
+    font-weight: 700;
+    font-family: 'Noto Sans KR', sans-serif;
+    cursor: pointer;
+    transition: transform 0.1s, box-shadow 0.1s, opacity 0.2s;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 5px;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .btn:active { transform: scale(0.95); }
+
+  .btn-icon { font-size: 26px; }
+  .btn-sub  { font-size: 11px; font-weight: 400; opacity: 0.75; }
+
+  /* 추력 버튼: 주황색 불꽃 테마 */
+  #btn-thrust {
+    background: linear-gradient(135deg, #c93b00, #ff6b35);
+    color: white;
+    box-shadow: 0 4px 20px rgba(255,100,50,0.4);
+  }
+  #btn-thrust:hover { box-shadow: 0 4px 30px rgba(255,100,50,0.7); }
+
+  /* 양력 버튼: 청록색 날개 테마 */
+  #btn-lift {
+    background: linear-gradient(135deg, #007a62, #00d4aa);
+    color: white;
+    box-shadow: 0 4px 20px rgba(0,212,170,0.4);
+  }
+  #btn-lift:hover { box-shadow: 0 4px 30px rgba(0,212,170,0.7); }
+
+  .btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+    transform: none;
+  }
+
+  /* 재시작 버튼 (게임 오버 시) */
+  #btn-restart {
+    display: none;
+    flex: 0.6;
+    background: linear-gradient(135deg, #1a3a6e, #2d6fbd);
+    color: white;
+    box-shadow: 0 4px 16px rgba(50,120,220,0.4);
+    font-size: 14px;
+    padding: 14px 8px;
+  }
+
+  /* ── 랭킹 팝업 ── */
+  #ranking-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.8);
+    z-index: 100;
+    align-items: center;
+    justify-content: center;
+  }
+
+  #ranking-box {
+    background: linear-gradient(160deg, #0d1b3e, #0e3460);
+    border: 1px solid var(--hud-border);
+    border-radius: 20px;
+    padding: 30px 28px;
+    max-width: 400px;
+    width: 90%;
+    box-shadow: 0 0 60px rgba(0,150,255,0.3);
+  }
+
+  #ranking-box h2 {
+    font-family: 'Orbitron', monospace;
+    font-size: 20px;
+    text-align: center;
+    color: var(--accent-warn);
+    text-shadow: 0 0 10px rgba(255,200,0,0.5);
+    margin-bottom: 6px;
+  }
+
+  #ranking-box .result-summary {
+    text-align: center;
+    font-size: 14px;
+    color: var(--text-dim);
+    margin-bottom: 16px;
+  }
+
+  #ranking-box .result-summary span {
+    color: var(--accent-lift);
+    font-weight: 700;
+    font-size: 18px;
+  }
+
+  #ranking-list {
+    list-style: none;
+    margin-bottom: 18px;
+  }
+
+  #ranking-list li {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    font-size: 14px;
+    margin-bottom: 5px;
+    background: rgba(255,255,255,0.04);
+  }
+
+  #ranking-list li.highlight {
+    background: rgba(0,212,170,0.15);
+    border: 1px solid rgba(0,212,170,0.4);
+  }
+
+  .rank-medal { font-size: 20px; min-width: 28px; text-align: center; }
+  .rank-name  { flex: 1; font-weight: 700; }
+  .rank-time  {
+    font-family: 'Orbitron', monospace;
+    font-size: 13px;
+    color: var(--accent-warn);
+  }
+
+  #name-input-wrap {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+
+  #player-name {
+    flex: 1;
+    background: rgba(255,255,255,0.08);
+    border: 1px solid var(--hud-border);
+    border-radius: 8px;
+    padding: 10px 14px;
+    color: white;
+    font-size: 15px;
+    font-family: 'Noto Sans KR', sans-serif;
+    outline: none;
+  }
+  #player-name:focus { border-color: var(--accent-lift); }
+
+  #btn-save-score {
+    background: var(--accent-lift);
+    color: #000;
+    border: none;
+    border-radius: 8px;
+    padding: 10px 16px;
+    font-weight: 700;
+    font-size: 14px;
+    cursor: pointer;
+    font-family: 'Noto Sans KR', sans-serif;
+  }
+
+  #btn-play-again {
+    width: 100%;
+    padding: 13px;
+    background: linear-gradient(135deg, #ff6b35, #c93b00);
+    color: white;
+    border: none;
+    border-radius: 10px;
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: 'Noto Sans KR', sans-serif;
+  }
+
+  /* 물리 원리 툴팁 */
+  #physics-tip {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    background: rgba(0,0,0,0.7);
+    border: 1px solid var(--hud-border);
+    border-radius: 12px;
+    padding: 14px 20px;
+    font-size: 13px;
+    color: var(--text-main);
+    max-width: 280px;
+    text-align: center;
+    line-height: 1.6;
+    z-index: 9;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.4s;
+  }
+
+  /* 게임 시작 화면 */
+  #start-screen {
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,0.88);
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  #start-box {
+    background: linear-gradient(160deg, #0d1b3e, #0e3460);
+    border: 1px solid var(--hud-border);
+    border-radius: 20px;
+    padding: 36px 28px;
+    max-width: 380px;
+    width: 90%;
+    text-align: center;
+    box-shadow: 0 0 60px rgba(0,100,200,0.4);
+  }
+
+  #start-box h1 {
+    font-family: 'Orbitron', monospace;
+    font-size: 22px;
+    color: var(--accent-warn);
+    margin-bottom: 8px;
+    text-shadow: 0 0 12px rgba(255,200,0,0.5);
+  }
+
+  #start-box .subtitle {
+    font-size: 13px;
+    color: var(--text-dim);
+    margin-bottom: 20px;
+  }
+
+  .rule-block {
+    text-align: left;
+    background: rgba(255,255,255,0.04);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-bottom: 12px;
+    font-size: 13px;
+    line-height: 1.8;
+  }
+
+  .rule-block strong { color: var(--accent-lift); }
+  .rule-block .warn  { color: var(--accent-warn); }
+
+  #btn-start {
+    width: 100%;
+    padding: 15px;
+    background: linear-gradient(135deg, #ff6b35, #c93b00);
+    color: white;
+    border: none;
+    border-radius: 12px;
+    font-size: 18px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: 'Noto Sans KR', sans-serif;
+    margin-top: 8px;
+  }
+</style>
+</head>
+<body>
+
+<!-- ════════════════════════════════════════
+     게임 시작 화면 (안내 + 규칙)
+════════════════════════════════════════ -->
+<div id="start-screen">
+  <div id="start-box">
+    <h1>✈️ 비행의 원리</h1>
+    <p class="subtitle">추력과 양력으로 목표 고도에 도달하라!</p>
+
+    <div class="rule-block">
+      🔴 <strong>추력 버튼</strong><br>
+      누를 때마다 속도 +20 km/h 상승, 연료 소모<br>
+      (총 30번 누르면 연료 소진)
+    </div>
+
+    <div class="rule-block">
+      🟢 <strong>양력 버튼</strong><br>
+      속도 <strong>250~300 km/h 이상</strong>일 때 고도 상승<br>
+      <span class="warn">⚠ 속도 250 미만 시 실속(Stall) 위험!</span>
+    </div>
+
+    <div class="rule-block">
+      🎯 목표: <strong>3,000m 고도</strong>에 최단 시간 도달<br>
+      중력은 항상 고도를 낮춥니다
+    </div>
+
+    <button id="btn-start" onclick="startGame()">🛫 비행 시작!</button>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════
+     상단 HUD (고도계 / 속도계 / 연료 / 타이머)
+════════════════════════════════════════ -->
+<div id="hud">
+  <!-- 고도계: 비행기가 현재 몇 m 높이에 있는지 표시 -->
+  <div class="gauge">
+    <div class="gauge-label">ALTITUDE</div>
+    <div class="gauge-value" id="alt-value">0</div>
+    <div class="gauge-unit">m</div>
+  </div>
+
+  <!-- 속도계: 엔진 추력에 의해 생성된 수평 속도 -->
+  <div class="gauge">
+    <div class="gauge-label">SPEED</div>
+    <div class="gauge-value" id="spd-value">0</div>
+    <div class="gauge-unit">km/h</div>
+  </div>
+
+  <!-- 연료 게이지: 추력 버튼을 누를 때마다 감소 -->
+  <div class="gauge">
+    <div class="gauge-label">FUEL</div>
+    <div id="fuel-bar-wrap"><div id="fuel-bar"></div></div>
+    <div class="gauge-unit" id="fuel-pct">100%</div>
+  </div>
+
+  <!-- 경과 시간 타이머 -->
+  <div class="gauge">
+    <div class="gauge-label">TIME</div>
+    <div class="gauge-value" id="timer-display">0.0s</div>
+  </div>
+</div>
+
+<!-- ════════════════════════════════════════
+     메인 비행 씬
+════════════════════════════════════════ -->
+<div id="scene">
+  <div id="sky-bg"></div>
+
+  <!-- 목표 고도 점선 -->
+  <div id="target-line"></div>
+  <div id="target-label">목표 3,000m</div>
+
+  <!-- 구름들 (JavaScript로 생성) -->
+
+  <!-- 비행기 이모지 아이콘 -->
+  <div id="airplane">✈</div>
+  <!-- 엔진 화염 (추력 버튼을 누르는 동안 표시) -->
+  <div id="thrust-flame">🔥</div>
+
+  <!-- 우측 고도 스크롤 바 -->
+  <div id="alt-scroll"><div id="alt-thumb"></div></div>
+
+  <!-- 현재 상태 배지 (이륙 조건 충족 등) -->
+  <div id="status-badge"></div>
+  <!-- 경고 메시지 (실속, 연료 부족) -->
+  <div id="warning-overlay"></div>
+  <!-- 물리 원리 팁 (가끔 표시) -->
+  <div id="physics-tip"></div>
+</div>
+
+<!-- ════════════════════════════════════════
+     하단 조작 버튼
+════════════════════════════════════════ -->
+<div id="controls">
+  <!--
+    [추력(Thrust) 버튼]
+    실제 비행기: 제트 엔진이나 프로펠러가 공기를 뒤로 밀어내며 전진력 발생
+    게임 메커니즘: 클릭마다 속도 +20 km/h, 연료 1/30 소모
+  -->
+  <button class="btn" id="btn-thrust" onclick="applyThrust()">
+    <span class="btn-icon">🔴</span>
+    추력 (Thrust)
+    <span class="btn-sub">클릭 → 속도 +20 km/h</span>
+  </button>
+
+  <!--
+    [양력(Lift) 버튼]
+    실제 비행기: 날개 위아래 기압 차이(베르누이 원리)로 위로 들어올리는 힘 발생
+    게임 메커니즘: 속도가 250 km/h 이상일 때 고도 상승 가능
+                  속도 미달 시 실속(Stall) 경고
+  -->
+  <button class="btn" id="btn-lift" onclick="applyLift()">
+    <span class="btn-icon">🟢</span>
+    양력 (Lift)
+    <span class="btn-sub">속도 250↑ 시 고도 상승</span>
+  </button>
+
+  <button class="btn" id="btn-restart" onclick="restartGame()">
+    <span class="btn-icon">🔄</span>
+    재시작
+  </button>
+</div>
+
+<!-- ════════════════════════════════════════
+     랭킹 팝업
+════════════════════════════════════════ -->
+<div id="ranking-overlay">
+  <div id="ranking-box">
+    <h2>🏆 목표 달성!</h2>
+    <div class="result-summary">
+      도달 시간: <span id="result-time">0.0s</span>
+    </div>
+
+    <div id="name-input-wrap">
+      <input type="text" id="player-name" placeholder="이름을 입력하세요" maxlength="10">
+      <button id="btn-save-score" onclick="saveScore()">등록</button>
+    </div>
+
+    <ul id="ranking-list"></ul>
+
+    <button id="btn-play-again" onclick="playAgain()">✈️ 다시 도전!</button>
+  </div>
+</div>
+
+<script>
+/* ══════════════════════════════════════════════════════════════
+   ✈ 비행 원리 게임 — 게임 로직
+   ────────────────────────────────────────────────────────────
+   핵심 물리 원리:
+   1. 추력(Thrust): 엔진이 공기를 뒤로 밀면 반작용으로 비행기가 앞으로 나아감
+                   → 수평 속도 증가
+   2. 양력(Lift):  날개가 공기를 아래로 밀면 반작용으로 비행기가 위로 뜸
+                   → 베르누이 원리: 속도가 빠를수록 날개 위 기압 낮아짐
+                   → 반드시 충분한 속도(250 km/h)가 있어야 양력 발생
+   3. 중력(Gravity): 지구가 항상 비행기를 아래로 당김 → 고도 감소
+   4. 실속(Stall): 속도가 너무 낮으면 날개가 양력을 잃고 추락 위험
+══════════════════════════════════════════════════════════════ */
+
+// ── 게임 상수 ──
+const TARGET_ALT      = 3000;   // 목표 고도 (m)
+const MAX_FUEL_CLICKS = 30;     // 추력 최대 클릭 횟수
+const THRUST_SPEED_INC = 20;    // 클릭당 속도 증가량 (km/h)
+const LIFT_SPEED_MIN  = 250;    // 양력 발생 최소 속도 (km/h)
+const LIFT_SPEED_GOOD = 300;    // 양력 최적 속도 (km/h)
+const GRAVITY_RATE    = 0.5;    // 중력에 의한 고도 감소량 (m/tick)
+const SPEED_DECAY     = 0.3;    // 공기 저항에 의한 속도 감소 (km/h per tick)
+
+// ── 게임 상태 ──
+let altitude   = 0;      // 현재 고도 (m)
+let speed      = 0;      // 현재 속도 (km/h)
+let fuel       = 100;    // 연료 잔량 (%)
+let fuelClicks = 0;      // 추력 클릭 횟수
+let timerSec   = 0;      // 경과 시간 (초)
+let gameActive = false;  // 게임 진행 중 여부
+let goalReached = false; // 목표 도달 여부
+let timerInterval = null;
+let physicsInterval = null;
+let warningTimeout = null;
+
+// ── 랭킹 데이터 (localStorage 저장) ──
+let rankings = JSON.parse(localStorage.getItem('flightRankings') || '[]');
+
+// ════════════════════════════════════════
+// 게임 시작
+// ════════════════════════════════════════
+function startGame() {
+  document.getElementById('start-screen').style.display = 'none';
+  initGame();
+  createClouds();
+  createStars();
+  placeTargetLine();
+  gameActive = true;
+
+  // 매 100ms마다 물리 엔진 업데이트
+  physicsInterval = setInterval(updatePhysics, 100);
+  // 매 100ms마다 타이머 업데이트
+  timerInterval = setInterval(() => {
+    if (gameActive) {
+      timerSec += 0.1;
+      document.getElementById('timer-display').textContent = timerSec.toFixed(1) + 's';
+    }
+  }, 100);
+}
+
+function initGame() {
+  altitude = 0; speed = 0; fuel = 100; fuelClicks = 0;
+  timerSec = 0; goalReached = false; gameActive = false;
+  updateHUD();
+  document.getElementById('btn-thrust').disabled = false;
+  document.getElementById('btn-lift').disabled   = false;
+  document.getElementById('btn-restart').style.display = 'none';
+  setAirplanePosition(altitude);
+}
+
+// ════════════════════════════════════════
+// 추력 버튼 클릭
+// ════════════════════════════════════════
+function applyThrust() {
+  if (!gameActive || fuelClicks >= MAX_FUEL_CLICKS) return;
+
+  /* 물리 원리: 제트 엔진이 연소 가스를 분사 → 반작용으로 전진
+     속도 증가 = THRUST_SPEED_INC (20 km/h) */
+  speed += THRUST_SPEED_INC;
+  fuelClicks++;
+
+  // 연료 소모 (총 30번 = 100% 연료)
+  fuel = Math.max(0, 100 - (fuelClicks / MAX_FUEL_CLICKS) * 100);
+
+  // 엔진 화염 이펙트
+  showFlame();
+
+  // 연료 바닥
+  if (fuelClicks >= MAX_FUEL_CLICKS) {
+    fuel = 0;
+    document.getElementById('btn-thrust').disabled = true;
+    showWarning('⛽ 연료 소진! 양력을 최대한 활용하세요.', 2000);
+  }
+
+  updateHUD();
+  updateSpeedBadge();
+}
+
+// ════════════════════════════════════════
+// 양력 버튼 클릭
+// ════════════════════════════════════════
+function applyLift() {
+  if (!gameActive) return;
+
+  /*
+    물리 원리: 날개의 에어포일(airfoil) 형상으로 인해
+    날개 위 공기 흐름이 빨라지고(기압↓), 아래는 느려짐(기압↑)
+    → 압력 차이로 위쪽으로 힘이 발생 = 양력
+    → 단, 속도가 낮으면 기압 차이가 작아 양력이 부족 (실속 위험!)
+  */
+  if (speed < LIFT_SPEED_MIN) {
+    // ⚠ 실속(Stall) 경고: 속도 미달 시 날개가 양력을 잃음
+    showWarning('⚠️ 실속(Stall) 위험!\n속도가 너무 낮습니다!\n추력을 더 가하세요!', 2500);
+    // 실속 시 오히려 고도가 약간 떨어짐
+    altitude = Math.max(0, altitude - 30);
+    showPhysicsTip('💡 양력 원리: 속도가 낮으면 날개 위아래 기압 차이가 줄어들어 양력을 잃어요!');
+    updateHUD();
+    setAirplanePosition(altitude);
+    return;
+  }
+
+  /*
+    양력 크기는 속도의 제곱에 비례 (양력 공식: L = ½ρv²CLA)
+    게임 단순화: 250~300 km/h 기준으로 효율 계산
+    300 km/h 이상이면 최대 양력
+  */
+  const liftEfficiency = Math.min((speed - LIFT_SPEED_MIN) / (LIFT_SPEED_GOOD - LIFT_SPEED_MIN), 1.0);
+  const altIncrease = 80 + liftEfficiency * 120; // 80m ~ 200m 상승
+
+  altitude = Math.min(altitude + altIncrease, TARGET_ALT + 500);
+
+  updateHUD();
+  setAirplanePosition(altitude);
+  checkGoal();
+
+  if (speed >= LIFT_SPEED_GOOD) {
+    showPhysicsTip('✅ 최적 속도! 양력이 최대로 작용 중입니다.');
+  }
+}
+
+// ════════════════════════════════════════
+// 물리 엔진 (매 100ms 호출)
+// ════════════════════════════════════════
+function updatePhysics() {
+  if (!gameActive) return;
+
+  /*
+    중력(Gravity): 지구의 인력으로 항상 고도를 감소시킴
+    실제 비행에서는 양력이 중력과 균형을 이루어야 수평 비행 가능
+  */
+  altitude = Math.max(0, altitude - GRAVITY_RATE);
+
+  /*
+    공기 저항(Drag): 비행기가 앞으로 나아갈수록 공기 마찰로 속도 감소
+    추력을 계속 가하지 않으면 속도가 줄어듦
+  */
+  speed = Math.max(0, speed - SPEED_DECAY);
+
+  updateHUD();
+  setAirplanePosition(altitude);
+  updateSpeedBadge();
+}
+
+// ════════════════════════════════════════
+// 목표 도달 확인
+// ════════════════════════════════════════
+function checkGoal() {
+  if (altitude >= TARGET_ALT && !goalReached) {
+    goalReached = true;
+    gameActive = false;
+    clearInterval(physicsInterval);
+    clearInterval(timerInterval);
+
+    // 잠깐 후 랭킹 팝업
+    setTimeout(showRanking, 800);
+  }
+}
+
+// ════════════════════════════════════════
+// HUD 업데이트
+// ════════════════════════════════════════
+function updateHUD() {
+  document.getElementById('alt-value').textContent = Math.round(altitude);
+  document.getElementById('spd-value').textContent = Math.round(speed);
+  document.getElementById('fuel-bar').style.width  = fuel + '%';
+  document.getElementById('fuel-pct').textContent  = Math.round(fuel) + '%';
+
+  // 연료 바 색상: 낮을수록 빨간색
+  const fb = document.getElementById('fuel-bar');
+  if (fuel > 50)      fb.style.background = 'linear-gradient(90deg, #00d4aa, #00ff99)';
+  else if (fuel > 25) fb.style.background = 'linear-gradient(90deg, #ffcc00, #ff9900)';
+  else                fb.style.background = 'linear-gradient(90deg, #ff4444, #ff0000)';
+
+  // 고도 스크롤 바 업데이트
+  const pct = Math.min(altitude / (TARGET_ALT + 500), 1);
+  document.getElementById('alt-thumb').style.bottom = (pct * 85) + '%';
+}
+
+// ════════════════════════════════════════
+// 비행기 화면 위치 업데이트
+// ════════════════════════════════════════
+function setAirplanePosition(alt) {
+  const scene    = document.getElementById('scene');
+  const airplane = document.getElementById('airplane');
+  const flame    = document.getElementById('thrust-flame');
+  const h        = scene.offsetHeight;
+
+  // 고도 0 = 화면 아래 20%, TARGET_ALT = 화면 위 80%
+  const minY = h * 0.15;
+  const maxY = h * 0.80;
+  const pct  = Math.min(alt / TARGET_ALT, 1.2);
+  const top  = maxY - pct * (maxY - minY);
+
+  airplane.style.top = top + 'px';
+  flame.style.top    = (top + 10) + 'px';
+  flame.style.left   = (parseInt(getComputedStyle(airplane).left) - 38) + 'px';
+
+  // 경사 각도 (고도 오르는 중 약간 기울어짐)
+  const tilt = Math.min(pct * 15, 20);
+  airplane.style.transform = `rotate(-${tilt}deg)`;
+
+  // 하늘 색상 변화: 고도 오를수록 더 어두운 하늘
+  const darkness = Math.min(pct * 0.5, 0.5);
+  document.getElementById('sky-bg').style.filter = `brightness(${1 - darkness})`;
+}
+
+// ════════════════════════════════════════
+// 목표 고도 라인 위치 설정
+// ════════════════════════════════════════
+function placeTargetLine() {
+  const scene = document.getElementById('scene');
+  const h = scene.offsetHeight;
+  const minY = h * 0.15;
+  const maxY = h * 0.80;
+  const pct = 1.0; // TARGET_ALT / TARGET_ALT
+  const top = maxY - pct * (maxY - minY);
+
+  document.getElementById('target-line').style.top  = top + 'px';
+  document.getElementById('target-label').style.top = top + 'px';
+}
+
+// ════════════════════════════════════════
+// 속도 상태 배지
+// ════════════════════════════════════════
+function updateSpeedBadge() {
+  const badge = document.getElementById('status-badge');
+  if (speed >= LIFT_SPEED_GOOD) {
+    badge.textContent = '🚀 최적 양력 속도 도달!';
+    badge.style.borderColor = 'var(--accent-lift)';
+    badge.style.color = 'var(--accent-lift)';
+    badge.style.opacity = '1';
+  } else if (speed >= LIFT_SPEED_MIN) {
+    badge.textContent = '✅ 양력 발생 가능 속도';
+    badge.style.borderColor = 'var(--accent-warn)';
+    badge.style.color = 'var(--accent-warn)';
+    badge.style.opacity = '1';
+  } else {
+    badge.style.opacity = '0';
+  }
+}
+
+// ════════════════════════════════════════
+// 경고 메시지 표시
+// ════════════════════════════════════════
+function showWarning(msg, duration = 2000) {
+  const el = document.getElementById('warning-overlay');
+  el.innerHTML = msg.replace(/\n/g, '<br>');
+  el.style.opacity = '1';
+  clearTimeout(warningTimeout);
+  warningTimeout = setTimeout(() => { el.style.opacity = '0'; }, duration);
+}
+
+// ════════════════════════════════════════
+// 물리 원리 팁 표시
+// ════════════════════════════════════════
+function showPhysicsTip(msg) {
+  const el = document.getElementById('physics-tip');
+  el.textContent = msg;
+  el.style.opacity = '1';
+  setTimeout(() => { el.style.opacity = '0'; }, 3000);
+}
+
+// ════════════════════════════════════════
+// 엔진 화염 이펙트
+// ════════════════════════════════════════
+function showFlame() {
+  const flame = document.getElementById('thrust-flame');
+  flame.style.opacity = '1';
+  setTimeout(() => { flame.style.opacity = '0'; }, 300);
+}
+
+// ════════════════════════════════════════
+// 구름 생성
+// ════════════════════════════════════════
+function createClouds() {
+  const scene = document.getElementById('scene');
+  for (let i = 0; i < 8; i++) {
+    const cloud = document.createElement('div');
+    cloud.className = 'cloud';
+    const size = 60 + Math.random() * 100;
+    cloud.style.cssText = `
+      width:${size}px; height:${size * 0.5}px;
+      left:${Math.random() * 90}%;
+      top:${20 + Math.random() * 60}%;
+      background: rgba(255,255,255,${0.08 + Math.random() * 0.1});
+    `;
+    scene.appendChild(cloud);
+  }
+}
+
+// ════════════════════════════════════════
+// 별 생성 (고도 오를수록 보임)
+// ════════════════════════════════════════
+function createStars() {
+  const scene = document.getElementById('scene');
+  for (let i = 0; i < 40; i++) {
+    const star = document.createElement('div');
+    star.className = 'star';
+    star.style.cssText = `left:${Math.random()*100}%; top:${Math.random()*60}%;`;
+    scene.appendChild(star);
+  }
+}
+
+// ════════════════════════════════════════
+// 랭킹 팝업 표시
+// ════════════════════════════════════════
+function showRanking() {
+  document.getElementById('result-time').textContent = timerSec.toFixed(1) + 's';
+  document.getElementById('ranking-overlay').style.display = 'flex';
+  document.getElementById('player-name').value = '';
+  renderRankingList(-1);
+}
+
+function renderRankingList(highlightIdx) {
+  // 시간 기준 오름차순 정렬 (빠를수록 높은 순위)
+  const sorted = [...rankings].sort((a, b) => a.time - b.time);
+  const ul = document.getElementById('ranking-list');
+  ul.innerHTML = '';
+
+  const medals = ['🥇','🥈','🥉'];
+  sorted.slice(0, 8).forEach((entry, i) => {
+    const li = document.createElement('li');
+    if (entry._highlight) li.classList.add('highlight');
+    li.innerHTML = `
+      <span class="rank-medal">${medals[i] || (i+1) + '위'}</span>
+      <span class="rank-name">${entry.name}</span>
+      <span class="rank-time">${entry.time.toFixed(1)}s</span>
+    `;
+    ul.appendChild(li);
+  });
+
+  if (sorted.length === 0) {
+    ul.innerHTML = '<li style="text-align:center;color:var(--text-dim)">아직 기록이 없습니다</li>';
+  }
+}
+
+function saveScore() {
+  const name = document.getElementById('player-name').value.trim() || '익명 파일럿';
+  const newEntry = { name, time: timerSec, _highlight: true };
+  rankings.push(newEntry);
+
+  // localStorage에 저장 (_highlight는 제외)
+  const toSave = rankings.map(e => ({ name: e.name, time: e.time }));
+  localStorage.setItem('flightRankings', JSON.stringify(toSave));
+
+  renderRankingList();
+  document.getElementById('btn-save-score').disabled = true;
+  document.getElementById('btn-save-score').textContent = '✅ 등록됨';
+}
+
+function playAgain() {
+  document.getElementById('ranking-overlay').style.display = 'none';
+  restartGame();
+}
+
+// ════════════════════════════════════════
+// 재시작
+// ════════════════════════════════════════
+function restartGame() {
+  clearInterval(physicsInterval);
+  clearInterval(timerInterval);
+
+  // 기존 구름/별 제거
+  document.querySelectorAll('.cloud,.star').forEach(e => e.remove());
+
+  initGame();
+  createClouds();
+  createStars();
+  placeTargetLine();
+  gameActive = true;
+
+  physicsInterval = setInterval(updatePhysics, 100);
+  timerInterval = setInterval(() => {
+    if (gameActive) {
+      timerSec += 0.1;
+      document.getElementById('timer-display').textContent = timerSec.toFixed(1) + 's';
+    }
+  }, 100);
+}
+
+// ════════════════════════════════════════
+// 리사이즈 대응
+// ════════════════════════════════════════
+window.addEventListener('resize', () => {
+  setAirplanePosition(altitude);
+  placeTargetLine();
+});
+</script>
+</body>
+</html>
